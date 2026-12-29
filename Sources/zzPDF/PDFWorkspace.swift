@@ -327,14 +327,14 @@ final class PDFWorkspace: ObservableObject {
     var hasSignature: Bool { activeSignature != nil }
     var selectedAnnotationIsShape: Bool {
         guard let annotation = selectedAnnotation else { return false }
-        if annotation.contents == RedactionFlattener.marker { return false }
+        if RedactionFlattener.isRedaction(annotation) { return false }
         return annotation.isSubtype(.square) || annotation.isSubtype(.circle)
     }
     /// Anything drawn with a stroke: shapes, lines and arrows, freehand ink. Its outline's
     /// colour and width can be changed after it is placed.
     var selectedAnnotationIsDrawing: Bool {
         guard let annotation = selectedAnnotation else { return false }
-        if annotation.contents == RedactionFlattener.marker || annotation is ImageStampAnnotation { return false }
+        if RedactionFlattener.isRedaction(annotation) || annotation is ImageStampAnnotation { return false }
         return annotation.isSubtype(.square) || annotation.isSubtype(.circle)
             || annotation.isSubtype(.line) || annotation.isSubtype(.ink)
     }
@@ -517,6 +517,7 @@ final class PDFWorkspace: ObservableObject {
         finishActiveTextEditing()
         guard let document = pdfDocument else { return true }
         guard let url = fileURL else { return saveAsDocument() }
+        guard settlePendingRedactionsBeforeSaving() else { return false }
         if document.write(to: url) {
             isDirty = false
             statusMessage = "Saved"
@@ -555,6 +556,7 @@ final class PDFWorkspace: ObservableObject {
     @discardableResult
     private func saveAsDocument() -> Bool {
         finishActiveTextEditing()
+        guard settlePendingRedactionsBeforeSaving() else { return false }
         guard let document = pdfDocument,
               let url = chooseSaveURL(defaultName: "\(displayName).pdf")
         else { return false }
@@ -575,20 +577,123 @@ final class PDFWorkspace: ObservableObject {
         }
     }
 
+    // MARK: - Redactions
+
+    /// How many redaction boxes are waiting to be applied.
+    var pendingRedactionCount: Int {
+        guard let document = pdfDocument else { return 0 }
+        return (0..<document.pageCount).reduce(0) { count, index in
+            count + (document.page(at: index)?.annotations.filter(RedactionFlattener.isRedaction).count ?? 0)
+        }
+    }
+
+    /// Removes what is under every redaction box, in this document, for good.
+    ///
+    /// A redaction used to become real only in an exported "flattened" copy, which nobody
+    /// would guess: the boxes in the document itself only covered the text, anyone could
+    /// delete them, and saving kept the words underneath. Applying puts the redaction into
+    /// the document — the pages holding a box become images of themselves — and can be
+    /// undone until the document is closed.
+    @discardableResult
+    func applyRedactions(confirm: Bool = true) -> Bool {
+        finishActiveTextEditing()
+        guard let document = pdfDocument else { return false }
+        let indexes = RedactionFlattener.redactedPageIndexes(in: document)
+        guard !indexes.isEmpty else {
+            statusMessage = "Nothing is marked for redaction"
+            return false
+        }
+        let boxes = pendingRedactionCount
+        let pages = indexes.count == 1 ? "the page holding it becomes" : "the \(indexes.count) pages holding them become"
+        if confirm, NSApp?.isRunning == true, !confirmAction(
+            title: boxes == 1 ? "Apply the redaction?" : "Apply \(boxes) redactions?",
+            message: """
+            What is under the black boxes is removed for good, and \(pages) an image, so its \
+            text can no longer be selected, searched or copied. You can undo this until you \
+            close the document.
+            """
+        ) { return false }
+
+        var swaps: [(index: Int, original: PDFPage, redacted: PDFPage, moved: [PDFAnnotation])] = []
+        for index in indexes {
+            guard let original = document.page(at: index),
+                  let result = RedactionFlattener.applyingRedactions(to: original) else {
+                presentError("The redactions could not be applied, so nothing was changed.")
+                return false
+            }
+            let moved = result.keepsOtherAnnotations
+                ? original.annotations.filter { !RedactionFlattener.isRedaction($0) }
+                : []
+            swaps.append((index, original, result.page, moved))
+        }
+
+        let origin: (PDFPage) -> CGPoint = { $0.bounds(for: .cropBox).origin }
+        let apply: (Bool) -> Void = { forward in
+            for swap in swaps {
+                let from = forward ? swap.original : swap.redacted
+                let to = forward ? swap.redacted : swap.original
+                // Notes and highlights on the page cross over and keep their place on it.
+                let shift = origin(swap.original)
+                for annotation in swap.moved {
+                    from.removeAnnotation(annotation)
+                    annotation.bounds = annotation.bounds.offsetBy(dx: forward ? -shift.x : shift.x,
+                                                                   dy: forward ? -shift.y : shift.y)
+                    to.addAnnotation(annotation)
+                }
+                document.removePage(at: swap.index)
+                document.insert(to, at: swap.index)
+            }
+        }
+        let wasDirty = isDirty
+        apply(true)
+        selectAnnotation(nil)
+        registerEdit(wasDirtyBefore: wasDirty, undo: { [weak self] in
+            apply(false)
+            self?.pdfView?.layoutDocumentView()
+        }, redo: { [weak self] in
+            apply(true)
+            self?.pdfView?.layoutDocumentView()
+        })
+        pdfView?.layoutDocumentView()
+        changed(boxes == 1 ? "Redaction applied" : "\(boxes) redactions applied")
+        return true
+    }
+
+    /// Asks before a save keeps redactions that only cover the text. Returns false when the
+    /// reader would rather not save after all.
+    private func settlePendingRedactionsBeforeSaving() -> Bool {
+        guard pendingRedactionCount > 0, NSApp?.isRunning == true else { return true }
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = "Apply the redactions before saving?"
+        alert.informativeText = """
+        The black boxes only cover the text until they are applied. Saved like this, anyone \
+        can remove them and read what is underneath.
+        """
+        alert.addButton(withTitle: "Apply and Save")
+        alert.addButton(withTitle: "Save Without Applying")
+        alert.addButton(withTitle: "Cancel")
+        switch alert.runModal() {
+        case .alertFirstButtonReturn: return applyRedactions(confirm: false)
+        case .alertSecondButtonReturn: return true
+        default: return false
+        }
+    }
+
     func exportFlattened() {
         finishActiveTextEditing()
         guard let document = pdfDocument else { return }
         let redactedPages = RedactionFlattener.redactedPageIndexes(in: document)
         if preferences.confirmFlattenedExport,
            !confirmAction(
-               title: "Export Flattened Copy?",
+               title: "Export a final copy?",
                message: RedactionFlattener.exportWarning(redactedPageCount: redactedPages.count)
            ) { return }
-        guard let url = chooseSaveURL(defaultName: "\(displayName)-flattened.pdf") else { return }
+        guard let url = chooseSaveURL(defaultName: "\(displayName) (final).pdf") else { return }
         if writeFlattenedCopy(of: document, to: url, extraOptions: [:]) {
             statusMessage = redactedPages.isEmpty
-                ? "Flattened copy exported"
-                : "Flattened copy exported, \(redactedPages.count) redacted page\(redactedPages.count == 1 ? "" : "s") rasterized"
+                ? "Final copy exported"
+                : "Final copy exported, with \(redactedPages.count) redacted page\(redactedPages.count == 1 ? "" : "s")"
         } else {
             presentError("The export failed.")
         }
@@ -1677,7 +1782,7 @@ final class PDFWorkspace: ObservableObject {
 
     /// The tool that makes annotations like this one, whose colour it should teach.
     func defaultTool(for annotation: PDFAnnotation) -> CanvasTool? {
-        if annotation.contents == RedactionFlattener.marker { return nil }
+        if RedactionFlattener.isRedaction(annotation) { return nil }
         if annotation.isSubtype(.square) { return .rectangle }
         if annotation.isSubtype(.circle) { return .oval }
         if annotation.isSubtype(.line) { return annotation.endLineStyle == .none ? .line : .arrow }
@@ -1771,7 +1876,7 @@ final class PDFWorkspace: ObservableObject {
         !annotation.isSubtype(.text) && !annotation.isSubtype(.freeText)
             && !annotation.isSubtype(.widget) && !annotation.isSubtype(.link)
             && !annotation.isSubtype(.popup) && !(annotation is ImageStampAnnotation)
-            && annotation.contents != RedactionFlattener.marker
+            && !RedactionFlattener.isRedaction(annotation)
             && !TextEditMarker.isTextEdit(annotation)
     }
 
@@ -3584,7 +3689,7 @@ struct AnnotationEntry: Identifiable {
     var id: ObjectIdentifier { ObjectIdentifier(annotation) }
 
     var kind: String {
-        if annotation.contents == RedactionFlattener.marker { return "Redaction" }
+        if RedactionFlattener.isRedaction(annotation) { return "Redaction" }
         if TextEditMarker.isTextEdit(annotation) { return "Replaced text" }
         switch annotation.type ?? "" {
         case "Highlight": return "Highlight"
@@ -3602,7 +3707,7 @@ struct AnnotationEntry: Identifiable {
 
     var summary: String {
         let contents = (annotation.contents ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !contents.isEmpty, contents != RedactionFlattener.marker else { return kind }
+        guard !contents.isEmpty, !RedactionFlattener.isRedaction(annotation) else { return kind }
         return contents.replacingOccurrences(of: "\n", with: " ")
     }
 

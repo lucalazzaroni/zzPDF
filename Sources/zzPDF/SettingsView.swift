@@ -131,7 +131,7 @@ struct SettingsView: View {
             }
             Section("Confirmations") {
                 Toggle("Confirm before deleting a page", isOn: $preferences.confirmPageDeletion)
-                Toggle("Confirm before exporting a flattened copy", isOn: $preferences.confirmFlattenedExport)
+                Toggle("Explain what a final copy is before exporting one", isOn: $preferences.confirmFlattenedExport)
             }
             Text("Flattening permanently applies annotations and redactions to the exported copy.")
                 .font(.caption)

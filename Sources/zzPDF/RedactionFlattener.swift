@@ -6,7 +6,11 @@ import PDFKit
 /// be searched, selected, and copied. The only way to remove them with PDFKit alone is to
 /// replace the affected pages with a rendered image of themselves.
 enum RedactionFlattener {
-    static let marker = "Redaction — export a flattened copy"
+    /// Written into a redaction box's text, which is how a redaction is recognised. Other
+    /// readers show this text when the box is clicked, so it says what the box is.
+    static let marker = "Redaction — not yet applied"
+    /// What earlier versions wrote, so their redactions are still recognised.
+    private static let earlierMarkers: Set<String> = ["Redaction — export a flattened copy"]
 
     /// Rendering resolution for redacted pages. High enough for small print to stay
     /// readable, low enough that a page does not balloon the exported file.
@@ -14,7 +18,8 @@ enum RedactionFlattener {
     private static let maximumPixels = 40_000_000
 
     static func isRedaction(_ annotation: PDFAnnotation) -> Bool {
-        annotation.contents == marker
+        guard let contents = annotation.contents else { return false }
+        return contents == marker || earlierMarkers.contains(contents)
     }
 
     static func redactedPageIndexes(in document: PDFDocument) -> [Int] {
@@ -23,17 +28,38 @@ enum RedactionFlattener {
         }
     }
 
+    /// What exporting a final copy does, in words for someone who has never heard the word
+    /// "flatten".
     static func exportWarning(redactedPageCount: Int) -> String {
-        guard redactedPageCount > 0 else {
-            return "Annotations will be permanently applied to the exported copy."
-        }
-        let pages = redactedPageCount == 1 ? "1 page" : "\(redactedPageCount) pages"
-        return """
-        Annotations will be permanently applied to the exported copy.
-
-        \(pages) contain a redaction and will be exported as images so the hidden text is \
-        really gone. Text on those pages will no longer be selectable or searchable.
+        let base = """
+        Everything you added — signatures, highlights, shapes, notes and filled-in form \
+        fields — becomes part of the page. The copy looks the same in every app, and no one \
+        can move, change or remove what you added. This document stays as it is.
         """
+        guard redactedPageCount > 0 else { return base }
+        let pages = redactedPageCount == 1 ? "1 page has" : "\(redactedPageCount) pages have"
+        return """
+        \(base)
+
+        \(pages) redactions, so in the copy those pages become images and what is under the \
+        black boxes is really gone. Their text can no longer be selected or searched.
+        """
+    }
+
+    /// The page with its redactions burned in and the content under them gone for good.
+    ///
+    /// Its other annotations are left out of the image, so they can stay notes and
+    /// highlights the reader can still change, and are moved across by the caller. On a
+    /// rotated page they cannot be lined up with the upright image, so there they are
+    /// burned in with everything else.
+    static func applyingRedactions(to page: PDFPage) -> (page: PDFPage, keepsOtherAnnotations: Bool)? {
+        let upright = page.rotation % 360 == 0
+        let others = upright ? page.annotations.filter { !isRedaction($0) } : []
+        let visibility = others.map { ($0, $0.shouldDisplay) }
+        for (annotation, _) in visibility { annotation.shouldDisplay = false }
+        defer { for (annotation, wasVisible) in visibility { annotation.shouldDisplay = wasVisible } }
+        guard let rendered = rasterized(page) else { return nil }
+        return (rendered, upright)
     }
 
     /// A copy of `document` in which every redacted page has become an image of itself.

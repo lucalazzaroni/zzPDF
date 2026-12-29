@@ -434,6 +434,16 @@ struct InspectorPanel: View {
             if workspace.activeTool == .signature {
                 SignatureLibraryView()
             }
+            if workspace.activeTool == .redact {
+                let pending = workspace.pendingRedactionCount
+                Button {
+                    workspace.applyRedactions()
+                } label: {
+                    Label(pending > 1 ? "Apply \(pending) Redactions…" : "Apply Redactions…", systemImage: "checkmark.rectangle")
+                }
+                .disabled(pending == 0)
+                .help("Removes what is under the black boxes for good")
+            }
             Text(toolHint)
                 .font(.caption)
                 .foregroundStyle(.secondary)
@@ -456,7 +466,7 @@ struct InspectorPanel: View {
         case .arrow: "Drag from the tail to the head of the arrow."
         case .polygon: "Click each corner. Return closes the shape, double-click finishes it, Escape discards it."
         case .rectangle, .oval: "Drag to draw the shape. A live preview shows its size."
-        case .redact: "Drag over sensitive content, then export a flattened copy to make the redaction permanent."
+        case .redact: "Drag over what should be hidden, then Apply Redactions to remove it for good."
         case .signature: "Pick a signature, move over the page to preview it, then click to place it."
         }
     }
@@ -860,7 +870,8 @@ struct InspectorPanel: View {
                 Label("Make Scanned Pages Searchable", systemImage: "doc.text.magnifyingglass")
             }
             .disabled(workspace.isRecognizingText)
-            Button { workspace.exportFlattened() } label: { Label("Export Flattened…", systemImage: "doc.badge.gearshape") }
+            Button { workspace.exportFlattened() } label: { Label("Export Final Copy…", systemImage: "checkmark.seal") }
+                .help("Signatures, highlights and form fields become part of the page, so no one can change them")
             Button { workspace.exportPagesAsImages() } label: { Label("Export Pages as Images…", systemImage: "photo") }
             Button { workspace.exportSmallerCopy() } label: { Label("Export Smaller Copy…", systemImage: "arrow.down.circle") }
             Button { workspace.beginPageStamp(PageStamper.Options()) } label: {
@@ -1090,7 +1101,7 @@ struct PasswordExportSheet: View {
             Form {
                 SecureField("Owner Password", text: $ownerPassword)
                 SecureField("Open Password", text: $userPassword)
-                Toggle("Flatten annotations and signature", isOn: $flatten)
+                Toggle("Make signatures and annotations permanent", isOn: $flatten)
             }
             .formStyle(.grouped)
             HStack {

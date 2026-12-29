@@ -163,11 +163,24 @@ struct ContentView: View {
             }
             .disabled(!workspace.hasDocument)
             .help("Save")
-            Button { workspace.exportFlattened() } label: {
+            // Every way out of the app in one place, each named for what it is for, so there
+            // is nothing to decode: "flattened" was a word only a PDF engineer would know.
+            Menu {
+                Button("Save a Copy…") { workspace.saveAs() }
+                Button("Export Final Copy…") { workspace.exportFlattened() }
+                    .help("Signatures, highlights and form fields become part of the page, so no one can change them")
+                Button("Export Protected Copy…") { workspace.showPasswordExport = true }
+                Divider()
+                Button("Export Pages as Images…") { workspace.exportPagesAsImages() }
+                Button("Export Smaller Copy…") { workspace.exportSmallerCopy() }
+                Divider()
+                Button("Print…") { workspace.printDocument() }
+            } label: {
                 Image(systemName: "square.and.arrow.up")
             }
+            .menuIndicator(.hidden)
             .disabled(!workspace.hasDocument)
-            .help("Export Flattened Copy")
+            .help("Save a copy, export or print")
         }
         ToolbarItem(placement: .principal) {
             if workspace.hasDocument {

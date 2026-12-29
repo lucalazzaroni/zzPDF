@@ -39,7 +39,11 @@ struct RedactionSmoke {
         )
         check(
             RedactionFlattener.exportWarning(redactedPageCount: 1).contains("1 page"),
-            "The export warning does not mention the rasterized page"
+            "The export warning does not mention the redacted page"
+        )
+        check(
+            !RedactionFlattener.exportWarning(redactedPageCount: 1).lowercased().contains("flatten"),
+            "The export warning still talks about flattening, which no reader understands"
         )
         check(
             !RedactionFlattener.exportWarning(redactedPageCount: 0).contains("image"),
@@ -127,7 +131,64 @@ struct RedactionSmoke {
             "A document without redactions was rasterized anyway"
         )
 
+        applyingInPlace(source: source, in: directory)
         print("Redaction flattening smoke test passed.")
+    }
+
+    /// Redactions applied in the document itself, without exporting anything.
+    ///
+    /// A redaction used to become real only in an exported "flattened" copy. In the
+    /// document the box only covered the text, anyone could delete it, and saving kept
+    /// the words underneath.
+    @MainActor
+    private static func applyingInPlace(source: URL, in directory: URL) {
+        let suite = "it.lucalazzaroni.zzpdf.tests.redaction.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let workspace = PDFWorkspace(
+            preferences: AppPreferences(defaults: defaults),
+            recoveryStore: TemporaryRecoveryStore(directoryURL: directory.appendingPathComponent("R"))
+        )
+        workspace.load(source)
+        guard let document = workspace.pdfDocument, let page = document.page(at: 0) else { fail("No page to redact") }
+        check(!workspace.applyRedactions(confirm: false), "Applying with nothing marked claimed to do something")
+
+        // A box drawn with the redaction tool, and a note of the reader's elsewhere on the page.
+        workspace.activeTool = .redact
+        workspace.addAnnotation(at: CGPoint(x: 25, y: 139), on: page,
+                                dragPoints: [CGPoint(x: 25, y: 115), CGPoint(x: 205, y: 139)])
+        let note = PDFAnnotation(bounds: CGRect(x: 240, y: 20, width: 24, height: 24), forType: .text, withProperties: nil)
+        note.contents = "Da ricontrollare"
+        page.addAnnotation(note)
+        check(workspace.pendingRedactionCount == 1, "The redaction box was not counted as waiting")
+
+        check(workspace.applyRedactions(confirm: false), "The redaction could not be applied")
+        guard let applied = document.page(at: 0) else { fail("The redacted page is gone") }
+        check(document.findString(secret, withOptions: .caseInsensitive).isEmpty, "The redacted words are still in the document")
+        check(workspace.pendingRedactionCount == 0, "The box was still waiting after being applied")
+        check(applied.annotations.contains { $0.contents == "Da ricontrollare" },
+              "The reader's note on the page did not survive the redaction")
+        check(document.pageCount == 2, "Applying a redaction changed the number of pages")
+
+        // It goes back in one step, box and words both, and comes back in one.
+        workspace.undo()
+        check(!document.findString(secret, withOptions: .caseInsensitive).isEmpty, "Undo did not bring the words back")
+        check(workspace.pendingRedactionCount == 1, "Undo did not bring the box back")
+        check(document.page(at: 0)?.annotations.contains { $0.contents == "Da ricontrollare" } == true,
+              "Undo lost the reader's note")
+        workspace.redo()
+        check(document.findString(secret, withOptions: .caseInsensitive).isEmpty, "Redo did not remove the words again")
+
+        // Saved, the words stay gone.
+        let saved = directory.appendingPathComponent("redatto.pdf")
+        check(workspace.pdfDocument?.write(to: saved) == true, "The redacted document could not be saved")
+        check(PDFDocument(url: saved)?.findString(secret, withOptions: .caseInsensitive).isEmpty == true,
+              "The saved document still holds the redacted words")
+
+        // A box made by an earlier version is still recognised as a redaction.
+        let earlier = PDFAnnotation(bounds: CGRect(x: 0, y: 0, width: 10, height: 10), forType: .square, withProperties: nil)
+        earlier.contents = "Redaction — export a flattened copy"
+        check(RedactionFlattener.isRedaction(earlier), "A redaction from an earlier version was not recognised")
     }
 
     private static func makeSourcePDF(in directory: URL) -> URL {

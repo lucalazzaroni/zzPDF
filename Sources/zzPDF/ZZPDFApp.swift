@@ -145,7 +145,7 @@ struct AppCommands: Commands {
                 .keyboardShortcut("s", modifiers: [.command, .shift])
                 .disabled(document?.hasDocument != true)
             Divider()
-            Button("Export Flattened Copy…") { document?.exportFlattened() }
+            Button("Export Final Copy…") { document?.exportFlattened() }
                 .disabled(document?.hasDocument != true)
             Button("Export Protected Copy…") { document?.showPasswordExport = true }
                 .disabled(document?.hasDocument != true)
@@ -220,6 +220,8 @@ struct AppCommands: Commands {
             Button("Create Signature…") { document?.showSignaturePad = true }
                 .disabled(document?.hasDocument != true)
             Button("Import Signature Image…") { document?.importSignatureImage() }
+                .disabled(document?.hasDocument != true)
+            Button("Apply Redactions…") { document?.applyRedactions() }
                 .disabled(document?.hasDocument != true)
             Button("Remove Selected Annotation") { document?.removeSelectedAnnotation() }
                 .keyboardShortcut(.delete, modifiers: [])
