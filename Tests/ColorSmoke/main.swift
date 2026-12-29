@@ -111,8 +111,9 @@ struct ColorSmoke {
         view.layer?.addSublayer(effect)
         view.sharpenAnnotationLayers()
         let backing = window.backingScaleFactor
-        check(abs(effect.contentsScale - backing * 3) < 0.01,
-              "An annotation's layer is at \(effect.contentsScale)x, not the \(backing * 3)x the zoom needs")
+        // As much as the zoom needs, up to the cap that keeps any one bitmap sensible.
+        check(abs(effect.contentsScale - min(backing * 3, 8)) < 0.01,
+              "An annotation's layer is at \(effect.contentsScale)x, not the \(min(backing * 3, 8))x the zoom needs")
         // A huge one is not raised past the screen's own resolution, rather than being given
         // a bitmap the size of a poster; a smaller one at the same zoom still is.
         let huge = StandInAnnotationEffectLayer()
@@ -122,7 +123,7 @@ struct ColorSmoke {
         view.scaleFactor = 5
         view.sharpenAnnotationLayers()
         check(abs(huge.contentsScale - backing) < 0.01, "A page-sized annotation was given \(huge.contentsScale)x")
-        check(abs(effect.contentsScale - backing * 5) < 0.01, "Zooming further left a small annotation at \(effect.contentsScale)x")
+        check(abs(effect.contentsScale - min(backing * 5, 8)) < 0.01, "Zooming further left a small annotation at \(effect.contentsScale)x")
 
         print("Color smoke test passed.")
     }

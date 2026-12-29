@@ -1389,11 +1389,32 @@ final class ImageStampAnnotation: PDFAnnotation {
         super.encode(with: coder)
     }
 
+    /// The signature as an ordinary 8-bit sRGB bitmap, made once.
+    ///
+    /// When PDFKit saves an annotation that draws itself, it records what the annotation
+    /// draws as an image inside the file. On macOS 27.2 it writes that image wrongly when
+    /// it is handed a deep-colour one — declared as 16 bits a channel, filled with 8 — and
+    /// the result is a file in which the signature is simply not there when it is opened
+    /// again, here or in Preview. Handing it a plain 8-bit image leaves it nothing to
+    /// convert and nothing to get wrong.
+    private lazy var drawableImage: CGImage? = Self.plainBitmap(from: stampImage)
+
     override func draw(with box: PDFDisplayBox, in context: CGContext) {
-        guard let cgImage = stampImage.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return }
+        guard let cgImage = drawableImage else { return }
         context.saveGState()
         context.interpolationQuality = .high
         context.draw(cgImage, in: bounds)
         context.restoreGState()
+    }
+
+    static func plainBitmap(from image: NSImage) -> CGImage? {
+        guard let source = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return nil }
+        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let context = CGContext(
+                data: nil, width: source.width, height: source.height, bitsPerComponent: 8, bytesPerRow: 0,
+                space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+              ) else { return source }
+        context.draw(source, in: CGRect(x: 0, y: 0, width: source.width, height: source.height))
+        return context.makeImage() ?? source
     }
 }
