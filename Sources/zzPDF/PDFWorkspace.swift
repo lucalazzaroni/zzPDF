@@ -1875,7 +1875,7 @@ final class PDFWorkspace: ObservableObject {
     func takesComment(_ annotation: PDFAnnotation) -> Bool {
         !annotation.isSubtype(.text) && !annotation.isSubtype(.freeText)
             && !annotation.isSubtype(.widget) && !annotation.isSubtype(.link)
-            && !annotation.isSubtype(.popup) && !(annotation is ImageStampAnnotation)
+            && !annotation.isSubtype(.popup) && !ImageStampAnnotation.isSignature(annotation)
             && !RedactionFlattener.isRedaction(annotation)
             && !TextEditMarker.isTextEdit(annotation)
     }

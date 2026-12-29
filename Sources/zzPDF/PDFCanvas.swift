@@ -1372,7 +1372,18 @@ final class ImageStampAnnotation: PDFAnnotation {
         self.stampImage = image
         super.init(bounds: bounds, forType: .stamp, withProperties: nil)
         color = .clear
-        contents = "Graphic signature"
+    }
+
+    /// What earlier versions wrote into an image signature's text. It named the annotation
+    /// for the app's own use, but that text is where a comment goes: once the file was saved
+    /// and opened again, the signature looked like one a reviewer had commented on.
+    private static let earlierLabel = "Graphic signature"
+
+    /// Whether an annotation is an image signature, placed just now or read from a file an
+    /// earlier version saved.
+    static func isSignature(_ annotation: PDFAnnotation) -> Bool {
+        annotation is ImageStampAnnotation
+            || (annotation.isSubtype(.stamp) && annotation.contents == earlierLabel)
     }
 
     required init?(coder: NSCoder) {

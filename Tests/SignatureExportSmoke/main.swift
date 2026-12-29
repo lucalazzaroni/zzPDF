@@ -49,6 +49,18 @@ struct SignatureExportSmoke {
             "An ordinary save took the signature out of the annotations"
         )
 
+        // Opened again, the signature is a signature and not something a reviewer said about
+        // one: no comment on it, so no comment mark drawn over it. Files from earlier versions
+        // carry a label in the signature's text, which is where a comment would be.
+        guard let reopened = savedPage.annotations.first(where: { $0.isSubtype(.stamp) }) else {
+            fail("The saved file has no signature annotation")
+        }
+        check(workspace.comment(on: reopened) == nil, "A reopened signature was shown as carrying a comment")
+        reopened.contents = "Graphic signature"
+        check(workspace.comment(on: reopened) == nil, "An earlier version's signature was shown as carrying a comment")
+        reopened.contents = "Approved, see page 3"
+        check(workspace.comment(on: reopened) != nil, "A reviewer's comment on a stamp was hidden along with the label")
+
         // The flattened export shows it too, which is where the crossed box was found, and
         // the page keeps its text and its ordinary annotations burned in beside it.
         let flattened = directory.appendingPathComponent("flattened.pdf")
