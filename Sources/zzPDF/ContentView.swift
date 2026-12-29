@@ -48,7 +48,7 @@ struct ContentView: View {
         .toolbar { appToolbar }
         .toolbar(workspace.isFullScreen ? .hidden : .visible, for: .windowToolbar)
         .sheet(isPresented: $workspace.showSignaturePad) {
-            SignatureSheet(strokes: $workspace.savedSignature)
+            SignatureSheet()
                 .environmentObject(workspace)
         }
         .sheet(isPresented: $workspace.showPageStamp) {
@@ -292,12 +292,11 @@ struct ToolPicker: View {
                     ShapeToolPicker()
                 } else if tool == .line {
                     LineToolPicker()
+                } else if tool == .signature {
+                    SignatureToolButton()
                 } else if tool != .underline && tool != .strikeOut && tool != .oval
                             && tool != .arrow && tool != .polygon {
                     Button {
-                        if tool == .signature && !workspace.hasSignature {
-                            workspace.showSignaturePad = true
-                        }
                         workspace.activateTool(tool)
                     } label: {
                         Image(systemName: tool.symbol)
@@ -311,6 +310,36 @@ struct ToolPicker: View {
         }
         .padding(3)
         .background(.quaternary.opacity(0.7), in: RoundedRectangle(cornerRadius: 8))
+    }
+}
+
+/// The signature tool: picks the tool up and shows the saved signatures to choose from,
+/// with a tile at the end for a new one.
+struct SignatureToolButton: View {
+    @EnvironmentObject private var workspace: PDFWorkspace
+    @State private var choosing = false
+
+    var body: some View {
+        Button {
+            workspace.activateTool(.signature)
+            choosing = true
+        } label: {
+            Image(systemName: CanvasTool.signature.symbol)
+                .frame(width: 24, height: 22)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(ToolButtonStyle(selected: workspace.activeTool == .signature))
+        .help(CanvasTool.signature.label)
+        .popover(isPresented: $choosing, arrowEdge: .bottom) {
+            VStack(alignment: .leading, spacing: 10) {
+                Text(workspace.signatures.isEmpty ? "No signatures yet" : "Signatures")
+                    .font(.headline)
+                SignatureLibraryView(onDone: { choosing = false })
+            }
+            .padding(14)
+            .frame(width: 300)
+            .environmentObject(workspace)
+        }
     }
 }
 

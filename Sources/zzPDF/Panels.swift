@@ -432,16 +432,7 @@ struct InspectorPanel: View {
                 }
             }
             if workspace.activeTool == .signature {
-                HStack {
-                    Button(workspace.savedSignature.isEmpty ? "Draw Signature…" : "Edit Drawing…") {
-                        workspace.showSignaturePad = true
-                    }
-                    Button("Use Image…") { workspace.importSignatureImage() }
-                }
-                if workspace.hasSignature {
-                    Button("Forget Signature") { workspace.forgetSignature() }
-                        .controlSize(.small)
-                }
+                SignatureLibraryView()
             }
             Text(toolHint)
                 .font(.caption)
@@ -466,7 +457,7 @@ struct InspectorPanel: View {
         case .polygon: "Click each corner. Return closes the shape, double-click finishes it, Escape discards it."
         case .rectangle, .oval: "Drag to draw the shape. A live preview shows its size."
         case .redact: "Drag over sensitive content, then export a flattened copy to make the redaction permanent."
-        case .signature: "Move over the page to preview the signature, then click to place it."
+        case .signature: "Pick a signature, move over the page to preview it, then click to place it."
         }
     }
 
@@ -914,7 +905,6 @@ struct InspectorIconButton: View {
 
 struct SignatureSheet: View {
     @EnvironmentObject private var workspace: PDFWorkspace
-    @Binding var strokes: [[CGPoint]]
     @State private var workingStrokes: [[CGPoint]] = []
     @State private var currentStroke: [CGPoint] = []
     @Environment(\.dismiss) private var dismiss
@@ -964,8 +954,7 @@ struct SignatureSheet: View {
                 }
                 Spacer()
                 Button("Cancel") { dismiss() }
-                Button("Use Drawing") {
-                    strokes = workingStrokes
+                Button("Save Signature") {
                     workspace.useDrawnSignature(workingStrokes)
                     dismiss()
                 }
@@ -975,7 +964,114 @@ struct SignatureSheet: View {
         }
         .padding(24)
         .frame(width: 580, height: 360)
-        .onAppear { workingStrokes = strokes }
+    }
+}
+
+/// The saved signatures as tiles to pick from, with a tile at the end for a new one.
+///
+/// Shown from the signature tool's own button and in the inspector, so placing any of
+/// several signatures — a full one, initials, a stamp — is a click on the one wanted.
+struct SignatureLibraryView: View {
+    @EnvironmentObject private var workspace: PDFWorkspace
+    /// Called once a signature has been chosen or a new one asked for, so a popover can close.
+    var onDone: () -> Void = {}
+
+    private let columns = [GridItem(.adaptive(minimum: 124, maximum: 140), spacing: 8)]
+
+    var body: some View {
+        LazyVGrid(columns: columns, alignment: .leading, spacing: 8) {
+            ForEach(workspace.signatures) { signature in
+                SignatureTile(
+                    signature: signature,
+                    image: workspace.image(of: signature),
+                    isActive: signature.id == workspace.activeSignatureID,
+                    choose: {
+                        workspace.chooseSignature(signature.id)
+                        onDone()
+                    },
+                    delete: { workspace.deleteSignature(signature.id) }
+                )
+            }
+            Button {
+                onDone()
+                workspace.showSignaturePad = true
+            } label: {
+                VStack(spacing: 3) {
+                    Image(systemName: "plus").font(.title3.weight(.semibold))
+                    Text("New Signature").font(.caption2)
+                }
+                .foregroundStyle(.secondary)
+                .frame(width: 124, height: 56)
+                .background(RoundedRectangle(cornerRadius: 8).strokeBorder(.tertiary, style: StrokeStyle(lineWidth: 1.2, dash: [4, 3])))
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help("Draw a new signature or use an image of one")
+        }
+    }
+}
+
+/// One saved signature, drawn small, with a way to forget it on hover.
+private struct SignatureTile: View {
+    let signature: SavedSignature
+    let image: NSImage?
+    let isActive: Bool
+    let choose: () -> Void
+    let delete: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: choose) {
+            preview
+                .padding(6)
+                .frame(width: 124, height: 56)
+                .background(Color.white, in: RoundedRectangle(cornerRadius: 8))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 8)
+                        .strokeBorder(isActive ? Color.accentColor : Color.primary.opacity(0.15), lineWidth: isActive ? 2.5 : 1)
+                )
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .overlay(alignment: .topTrailing) {
+            if hovering {
+                Button(action: delete) {
+                    Image(systemName: "xmark.circle.fill")
+                        .symbolRenderingMode(.palette)
+                        .foregroundStyle(.white, .secondary)
+                        .font(.body)
+                }
+                .buttonStyle(.plain)
+                .offset(x: 5, y: -5)
+                .help("Forget this signature")
+            }
+        }
+        .onHover { hovering = $0 }
+        .contextMenu { Button("Forget Signature", role: .destructive, action: delete) }
+        .help(isActive ? "The signature the tool places" : "Use this signature")
+    }
+
+    @ViewBuilder
+    private var preview: some View {
+        if let image {
+            Image(nsImage: image).resizable().interpolation(.high).scaledToFit()
+        } else {
+            Canvas { context, size in
+                // Drawn on a pad about 2.4 times as wide as it is tall; kept that shape.
+                let aspect: CGFloat = 2.42
+                let width = min(size.width, size.height * aspect)
+                let height = width / aspect
+                let origin = CGPoint(x: (size.width - width) / 2, y: (size.height - height) / 2)
+                for stroke in signature.strokes where stroke.count > 1 {
+                    var path = Path()
+                    path.move(to: CGPoint(x: origin.x + stroke[0].x * width, y: origin.y + stroke[0].y * height))
+                    for point in stroke.dropFirst() {
+                        path.addLine(to: CGPoint(x: origin.x + point.x * width, y: origin.y + point.y * height))
+                    }
+                    context.stroke(path, with: .color(.black), style: StrokeStyle(lineWidth: 1.4, lineCap: .round, lineJoin: .round))
+                }
+            }
+        }
     }
 }
 

@@ -252,11 +252,32 @@ final class PDFWorkspace: ObservableObject {
             }
         }
     }
-    @Published var savedSignature: [[CGPoint]] = [] {
-        didSet { preferences.signatureStrokes = savedSignature }
+    /// Every signature the reader has saved. The signature tool places the active one.
+    @Published var signatures: [SavedSignature] = [] {
+        didSet { preferences.signatures = signatures }
     }
-    @Published var signatureImage: NSImage? {
-        didSet { preferences.signatureImageData = signatureImage?.pngData }
+    @Published var activeSignatureID: UUID? {
+        didSet { preferences.activeSignatureID = activeSignatureID }
+    }
+    private var signatureImageCache: [UUID: NSImage] = [:]
+
+    var activeSignature: SavedSignature? {
+        signatures.first { $0.id == activeSignatureID }
+    }
+
+    /// The active signature's strokes, if it is a drawing.
+    var savedSignature: [[CGPoint]] { activeSignature?.strokes ?? [] }
+
+    /// The active signature's image, if it is one.
+    var signatureImage: NSImage? { activeSignature.flatMap(image(of:)) }
+
+    /// A saved image signature, decoded once rather than on every move of the pointer.
+    func image(of signature: SavedSignature) -> NSImage? {
+        guard let data = signature.imageData else { return nil }
+        if let cached = signatureImageCache[signature.id] { return cached }
+        let image = NSImage(data: data)
+        signatureImageCache[signature.id] = image
+        return image
     }
     /// True when the document on disk asked for a password to open.
     @Published private(set) var isPasswordProtected = false
@@ -303,7 +324,7 @@ final class PDFWorkspace: ObservableObject {
     var pageCount: Int { pdfDocument?.pageCount ?? 0 }
     var displayName: String { fileURL?.deletingPathExtension().lastPathComponent ?? "Untitled" }
     var nsAnnotationColor: NSColor { NSColor(annotationColor) }
-    var hasSignature: Bool { !savedSignature.isEmpty || signatureImage != nil }
+    var hasSignature: Bool { activeSignature != nil }
     var selectedAnnotationIsShape: Bool {
         guard let annotation = selectedAnnotation else { return false }
         if annotation.contents == RedactionFlattener.marker { return false }
@@ -337,8 +358,9 @@ final class PDFWorkspace: ObservableObject {
         textFontSize = preferences.textFontSize
         shapeHasFill = preferences.shapeHasFill
         shapeFillColor = preferences.shapeFillColor
-        savedSignature = preferences.signatureStrokes
-        if let data = preferences.signatureImageData { signatureImage = NSImage(data: data) }
+        signatures = preferences.signatures
+        activeSignatureID = preferences.activeSignatureID.flatMap { id in signatures.contains { $0.id == id } ? id : nil }
+            ?? signatures.last?.id
         self.recoveryStore.reserve(recoveryIdentifier)
     }
 
@@ -2706,26 +2728,46 @@ final class PDFWorkspace: ObservableObject {
         panel.allowedContentTypes = [.png, .jpeg, .tiff, .heic]
         panel.allowsMultipleSelection = false
         panel.message = "Choose a signature image, preferably with a transparent background"
-        guard panel.runModal() == .OK, let url = panel.url, let image = NSImage(contentsOf: url) else { return }
-        signatureImage = image
-        savedSignature = []
-        activeTool = .signature
+        guard panel.runModal() == .OK, let url = panel.url, let image = NSImage(contentsOf: url),
+              let data = image.pngData else { return }
+        addSignature(SavedSignature(imageData: data))
         showSignaturePad = false
+        statusMessage = "Signature image saved: click the page to place it"
+    }
+
+    /// Adds a signature to the saved ones and makes it the one the tool places.
+    func addSignature(_ signature: SavedSignature) {
+        signatures.append(signature)
+        chooseSignature(signature.id)
+    }
+
+    /// Makes a saved signature the one the signature tool places, and picks the tool up.
+    func chooseSignature(_ id: UUID) {
+        guard signatures.contains(where: { $0.id == id }) else { return }
+        activeSignatureID = id
+        activeTool = .signature
         pdfView?.needsDisplay = true
-        statusMessage = "Signature image ready: click the page to place it"
+        pdfView?.refreshInteractionAppearance()
+        statusMessage = "Click the page to place the signature"
+    }
+
+    /// Forgets a saved signature. Signatures already placed on pages stay where they are.
+    func deleteSignature(_ id: UUID) {
+        signatures.removeAll { $0.id == id }
+        signatureImageCache[id] = nil
+        if activeSignatureID == id { activeSignatureID = signatures.last?.id }
+        pdfView?.needsDisplay = true
+        statusMessage = "Signature removed"
     }
 
     func forgetSignature() {
-        savedSignature = []
-        signatureImage = nil
-        statusMessage = "Signature cleared"
+        guard let id = activeSignatureID else { return }
+        deleteSignature(id)
     }
 
     func useDrawnSignature(_ strokes: [[CGPoint]]) {
-        savedSignature = strokes
-        signatureImage = nil
-        activeTool = .signature
-        pdfView?.needsDisplay = true
+        guard strokes.contains(where: { $0.count > 1 }) else { return }
+        addSignature(SavedSignature(strokes: strokes))
     }
 
     /// PDFKit reports matches as it finds them, one notification per hit, and one more

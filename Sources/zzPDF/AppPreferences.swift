@@ -24,6 +24,8 @@ final class AppPreferences: ObservableObject {
         static let exportFolderPath = "exportFolderPath"
         static let signatureStrokes = "signatureStrokes"
         static let signatureImage = "signatureImage"
+        static let signatures = "signatures"
+        static let activeSignature = "activeSignature"
         static let sessionDocuments = "sessionDocuments"
         static let recentDocuments = "recentDocuments"
         static let personalProfile = "personalProfile"
@@ -116,6 +118,38 @@ final class AppPreferences: ObservableObject {
             let encoded = newValue.map { stroke in stroke.flatMap { [Double($0.x), Double($0.y)] } }
             defaults.set(encoded, forKey: Key.signatureStrokes)
         }
+    }
+
+    /// Every signature the reader has saved, drawn or from an image, oldest first.
+    ///
+    /// The first time this is read on a Mac that only has the single signature earlier
+    /// versions kept, that one becomes the first in the list, so nobody has to sign again.
+    var signatures: [SavedSignature] {
+        get {
+            if let data = defaults.data(forKey: Key.signatures),
+               let stored = try? JSONDecoder().decode([SavedSignature].self, from: data) {
+                return stored
+            }
+            var legacy: [SavedSignature] = []
+            if let image = signatureImageData {
+                legacy.append(SavedSignature(imageData: image))
+            } else if !signatureStrokes.isEmpty {
+                legacy.append(SavedSignature(strokes: signatureStrokes))
+            }
+            return legacy
+        }
+        set {
+            if let data = try? JSONEncoder().encode(newValue) { defaults.set(data, forKey: Key.signatures) }
+            // The single signature of earlier versions is now part of the list.
+            defaults.removeObject(forKey: Key.signatureStrokes)
+            defaults.removeObject(forKey: Key.signatureImage)
+        }
+    }
+
+    /// The signature the signature tool places, by its identifier.
+    var activeSignatureID: UUID? {
+        get { defaults.string(forKey: Key.activeSignature).flatMap(UUID.init(uuidString:)) }
+        set { defaults.set(newValue?.uuidString, forKey: Key.activeSignature) }
     }
 
     var signatureImageData: Data? {
@@ -247,6 +281,8 @@ final class AppPreferences: ObservableObject {
         exportFolderPath = ""
         signatureStrokes = []
         signatureImageData = nil
+        defaults.removeObject(forKey: Key.signatures)
+        activeSignatureID = nil
         clearRecentDocuments()
         forgetAllDocuments()
     }
@@ -393,4 +429,16 @@ enum HighlightPalette {
         let db = a.blueComponent - b.blueComponent
         return dr * dr + dg * dg + db * db
     }
+}
+
+
+/// One saved signature: strokes drawn on the signature pad, or an image of a signature.
+struct SavedSignature: Codable, Identifiable, Equatable {
+    var id = UUID()
+    /// The drawing, each point in 0…1 of the pad it was drawn on; empty for an image.
+    var strokes: [[CGPoint]] = []
+    /// A PNG, for a signature made from an image file.
+    var imageData: Data?
+
+    var isImage: Bool { imageData != nil }
 }
